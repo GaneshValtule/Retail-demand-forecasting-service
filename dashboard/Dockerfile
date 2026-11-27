@@ -6,9 +6,12 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 COPY . .
-# API base path baked into the bundle; nginx proxies /api/ to the api service.
+# Live mode: API base baked into the bundle; nginx proxies /api/ to the api service.
+# (The static snapshot site is built by CI with VITE_DATA_MODE=static, not by this image.)
+ARG VITE_DATA_MODE=live
 ARG VITE_API_BASE=/api
-ENV VITE_API_BASE=${VITE_API_BASE}
+ARG VITE_BASE_PATH=/
+ENV VITE_DATA_MODE=${VITE_DATA_MODE} VITE_API_BASE=${VITE_API_BASE} VITE_BASE_PATH=${VITE_BASE_PATH}
 RUN npm run build
 
 # ---- Runtime stage ----

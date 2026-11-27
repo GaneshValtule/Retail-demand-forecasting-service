@@ -24,7 +24,7 @@ def _setup_logging(level: str) -> None:
         return
     logging.basicConfig(level=level, stream=sys.stderr,
                         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
-    for noisy in ("urllib3", "botocore", "boto3", "s3transfer", "alembic", "git"):
+    for noisy in ("urllib3", "botocore", "boto3", "s3transfer", "alembic", "git", "httpx"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     _setup_logging._done = True
 
@@ -60,7 +60,9 @@ def _pipeline_lock(cfg):
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
-LOCKED_COMMANDS = {"prepare", "bootstrap", "release-day", "daily", "tick", "retrain"}
+# export-snapshot is locked too, so it never reads a half-processed day.
+LOCKED_COMMANDS = {"prepare", "bootstrap", "release-day", "daily", "tick", "retrain",
+                   "export-snapshot"}
 
 
 def _print(obj) -> None:
@@ -234,6 +236,16 @@ def cmd_init_db(args) -> dict:
             "tables": sorted(db.metadata.tables)}
 
 
+def cmd_export_snapshot(args) -> dict:
+    from .snapshot import SnapshotError, export_snapshot
+    stores = [s for part in (args.stores or []) for s in part.split(",") if s] or None
+    try:
+        res = export_snapshot(_cfg(), args.out, stores=stores, git_commit=args.git_commit)
+    except SnapshotError as exc:
+        raise SystemExit(f"export-snapshot failed: {exc}") from exc
+    return res
+
+
 def cmd_serve(args) -> None:
     import uvicorn
     uvicorn.run("retail_forecast.api.main:app", host=args.host, port=args.port,
@@ -299,6 +311,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--rounds", type=int, default=None, help="round budget (default: config)")
     sp.add_argument("--timeout", type=float, default=None, help="seconds (default: config)")
     add("init-db", cmd_init_db, "create the database tables")
+    sp = add("export-snapshot", cmd_export_snapshot,
+             "write every dashboard API response as static JSON (static snapshot site)")
+    sp.add_argument("--out", required=True, help="output directory (replaced atomically)")
+    sp.add_argument("--stores", nargs="+", default=None,
+                    help="stores to export, e.g. CA_1 TX_1 or CA_1,TX_1 (default: all in the DB)")
+    sp.add_argument("--git-commit", default=None,
+                    help="commit recorded in snapshot.json (default: $GIT_COMMIT or git rev-parse)")
     sp = add("serve", cmd_serve, "run the API with uvicorn")
     sp.add_argument("--host", default="0.0.0.0")
     sp.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))

@@ -1,9 +1,25 @@
-# Deploying on AWS (one EC2 instance)
+# Full stack on EC2 (optional, on-demand live demos)
+
+> **This is not the always-on deployment.** The public site is the static snapshot
+> (GitHub Actions → S3 → CloudFront, ≈ $0/month): see [../aws-snapshot/README.md](../aws-snapshot/README.md).
+> Use this guide when you want to show the *live* system - FastAPI, Postgres, MLflow, the
+> scheduler ticking every few minutes, retraining and promotions as they happen.
+>
+> * **Start it for a demo, stop it afterwards.** A stopped instance costs only its EBS disk
+>   (30 GB gp3 ≈ $2.40/month); a running m7i-flex.large is **≈ $0.10-0.12/hour** depending on the
+>   region (plus ≈ $0.005/hour for a public IPv4 address), paid from the Free plan credits. Stop: `aws ec2 stop-instances --instance-ids <id>` or EC2
+>   console → Instance state → Stop. Start again before the next demo; the data volumes survive.
+> * **Which code:** both the tag `v1-fullstack-ec2` (the release this guide was written for; there
+>   the setup files are at `deploy/ec2-setup.sh` and `deploy/iam-policy.json`) and `main`
+>   (files under `deploy/ec2/`) run the full stack.
+> * The automatic deploy (`.github/workflows/deploy.yml`) stays off unless you set the
+>   repository variable `DEPLOY_ENABLED=true`; for occasional demos just SSH in and
+>   `git pull && docker compose up -d --build`.
 
 The whole system runs from `docker-compose.yml` on a single EC2 instance:
 nginx + React dashboard (public), FastAPI, Postgres, MLflow and the scheduler.
-Raw files and model artifacts are optionally mirrored to S3. GitHub Actions
-redeploys on every push to `main` that passes CI (`.github/workflows/deploy.yml`).
+Raw files and model artifacts are optionally mirrored to S3. GitHub Actions can
+redeploy on every push to `main` that passes CI (`.github/workflows/deploy.yml`, opt-in).
 
 ```
 Internet ──80/443──> EC2 ── nginx (dashboard) ──/api/──> api ──> postgres
@@ -81,7 +97,7 @@ grants exactly that: `s3:ListBucket` restricted to the prefix, and
 no other service.
 
 ```sh
-sed "s/REPLACE_WITH_BUCKET/$BUCKET/g" deploy/iam-policy.json > /tmp/rf-policy.json
+sed "s/REPLACE_WITH_BUCKET/$BUCKET/g" deploy/ec2/iam-policy.json > /tmp/rf-policy.json
 cat > /tmp/trust.json <<'EOF'
 {"Version":"2012-10-17","Statement":[{"Effect":"Allow",
   "Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}
@@ -142,7 +158,7 @@ Option 1 is what `deploy.yml` does out of the box; 2 or 3 is the hardened setup.
    IPv4 addresses are billed hourly outside the free tier).
 2. SSH in and run:
    ```sh
-   curl -fsSLO https://raw.githubusercontent.com/<you>/<repo>/main/deploy/ec2-setup.sh
+   curl -fsSLO https://raw.githubusercontent.com/<you>/<repo>/main/deploy/ec2/ec2-setup.sh
    REPO_URL=https://github.com/<you>/<repo>.git RF_DEMO=1 S3_BUCKET=$BUCKET bash ec2-setup.sh
    ```
    It installs Docker, the compose and buildx plugins (versions and sha256 pinned),

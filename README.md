@@ -6,7 +6,10 @@ run out of stock within a week, and serves it all to a plain-language web dashbo
 managers. It runs as a daily batch system: a scheduler releases one new day of sales at a time,
 validates it, screens it for anomalies, retrains weekly and promotes a new model only if it beats
 the live one on a fair backtest. Python, LightGBM, scikit-learn, Optuna, MLflow, Postgres, FastAPI,
-React, Docker Compose, AWS (EC2 + S3), GitHub Actions.
+React, Docker Compose, AWS (S3 + CloudFront, optional EC2), GitHub Actions.
+
+**Live site:** <https://retail-forecast.ganesh-valtule.in> *(after setup)* - a static snapshot
+of the dashboard, refreshed daily by GitHub Actions (see [Deployment](#deployment)).
 
 | Model | Type | Job |
 |---|---|---|
@@ -42,6 +45,24 @@ flowchart LR
 
 Five containers (`docker-compose.yml`): `postgres`, `mlflow`, `api`, `scheduler`, `dashboard`.
 Data and artifacts live in a Docker volume and are mirrored to S3 when `S3_BUCKET` is set.
+That is the full stack (locally, or on EC2 for live demos).
+
+**Public deployment: static snapshot.** The always-on site runs the same pipeline once a day in
+GitHub Actions (SQLite instead of Postgres) and publishes the API's answers as static JSON, so
+AWS only stores and serves files:
+
+```mermaid
+flowchart LR
+  cron["GitHub Actions<br/>daily 03:17 UTC"] --> pull["restore state<br/>(S3 state/)"]
+  pull --> tick["tick: next day,<br/>retrain weekly, forecast"]
+  tick --> export["export-snapshot<br/>FastAPI app in-process -><br/>one JSON per API response"]
+  export --> build["dashboard build<br/>VITE_DATA_MODE=static"]
+  build --> s3[("S3 site/<br/>private")]
+  tick -. save state .-> state[("S3 state/<br/>private")]
+  s3 -- "Origin Access Control" --> cf["CloudFront<br/>HTTPS, custom domain"]
+  cf --> browser["static dashboard<br/>(same React app)"]
+```
+
 
 ## Quick start
 
@@ -78,6 +99,18 @@ RF_FORCE_BOOTSTRAP=1            # once, to rebuild an existing volume; any new v
 ```
 
 and `docker compose up -d`. The one-store bootstrap takes ~30 min at 2 LightGBM threads.
+
+**Static snapshot (what the public site serves).** Export every dashboard API response from
+the running stack as JSON, build the dashboard in static mode and preview it:
+
+```sh
+docker compose exec scheduler python -m retail_forecast export-snapshot --out /app/data/reports/snapshot/data
+cd dashboard && npm ci && VITE_DATA_MODE=static npm run build
+cp -r ../data/reports/snapshot/data dist/data && npx vite preview     # http://localhost:4173
+```
+
+(One store: ~3,050 files, ~17 MB, about a minute.) The daily cloud version of this is
+[deploy/aws-snapshot](deploy/aws-snapshot/README.md).
 
 Offline evaluation (reports land in `./data/reports`):
 
@@ -160,8 +193,9 @@ is **not** comparable with the Kaggle leaderboard (that needs all 10 stores and 
   coverage).
 * Added a stockout-risk classifier (PR-AUC 0.51 vs 0.45 for logistic regression) and reorder
   recommendations that cut simulated stockout days by **9%** at equal inventory (or need **7%**
-  less stock for the same stockouts) versus a seasonal-naive policy, deployed on AWS as a FastAPI
-  and React service with weekly retraining and drift monitoring. *(AWS part pending deployment.)*
+  less stock for the same stockouts) versus a seasonal-naive policy, served as a FastAPI and React
+  service with weekly retraining and drift monitoring, published daily to AWS (S3 + CloudFront)
+  by a GitHub Actions pipeline at ≈ $0/month. *(AWS part pending deployment.)*
 
 ## Assumptions (configurable in `config/config.yaml`)
 
@@ -209,8 +243,11 @@ is **not** comparable with the Kaggle leaderboard (that needs all 10 stores and 
   global model; it is kept for the error breakdown and the classifier.
 * **Tuning** with 3 trials found nothing better than the defaults; a real search needs 30+ trials
   (hours on one store).
-* **Single EC2 box.** Postgres, MLflow and training share one instance; no high availability,
-  and a retrain slows the API.
+* **Public site is a daily snapshot.** It shows the state after the last workflow run (one
+  simulated day per day), not a live API; the 90-day feed then runs out and needs a
+  `force_bootstrap` run to restart. The live system needs the EC2 path.
+* **Single EC2 box (live demos).** Postgres, MLflow and training share one instance; no high
+  availability, and a retrain slows the API.
 * **Fixed alert thresholds.** Live WAPE alerts use absolute thresholds (0.90 / 1.10, calibrated to
   real CA_1); a different store mix or the synthetic demo needs other values.
 * Not yet deployed; the public link and AWS numbers are pending.
@@ -229,17 +266,20 @@ src/retail_forecast/
   pipeline/               bootstrap, daily tick, weekly retrain + promotion
   monitoring/             live error, PSI drift
   api/                    FastAPI app (read-only over Postgres)
+  snapshot.py             export-snapshot: API responses -> static JSON files
   cli.py                  `python -m retail_forecast <command>`
-dashboard/                React + TypeScript (Vite), nginx
+dashboard/                React + TypeScript (Vite), nginx; static mode for the snapshot site
 docker/                   entrypoints, crontab
-deploy/                   EC2 setup, IAM policy, AWS guide
+deploy/aws-snapshot/      CloudFormation stack (S3, CloudFront, GitHub OIDC role) + guide
+deploy/ec2/               full stack on EC2 (on-demand live demos): setup script, IAM policy, guide
+scripts/                  dev.sh, loadtest.py, snapshot_state.sh (pipeline state <-> S3)
 tests/                    pytest (synthetic data, SQLite)
 ```
 
 ## Testing and CI
 
 ```sh
-scripts/dev.sh pytest              # 172 tests, ~70 s (Docker image rf-base:dev, 2 LightGBM threads)
+scripts/dev.sh pytest              # 178 tests, ~70 s (Docker image rf-base:dev, 2 LightGBM threads)
 make test                          # builds the base image first
 ```
 
@@ -251,7 +291,23 @@ Compose stack; make `tests`, `dashboard` and `compose` required checks to block 
 
 ## Deployment
 
-One EC2 instance with Docker Compose, data and models mirrored to S3, deploy on every green push
-to `main` (`.github/workflows/deploy.yml`). Step-by-step guide, instance sizing (free tier is too
-small for real data; t3.medium minimum, t3.large recommended), IAM policy and security group:
-[deploy/README-aws.md](deploy/README-aws.md).
+Two paths; only the first runs all the time.
+
+**1. Static snapshot - the public site (≈ $0/month).** `.github/workflows/snapshot.yml` runs daily
+(03:17 UTC, or manually with `ticks` / `force_bootstrap`): restore the pipeline state from a private
+S3 prefix, `tick`, `export-snapshot`, build the dashboard with `VITE_DATA_MODE=static`, sync it to a
+private S3 bucket served by CloudFront (Origin Access Control, HTTPS, SPA routing), invalidate, save
+the state. AWS access is a GitHub OIDC role limited to that bucket and distribution - no stored
+keys. Infrastructure is one CloudFormation file, [deploy/aws-snapshot/stack.yml](deploy/aws-snapshot/stack.yml);
+the beginner guide [deploy/aws-snapshot/README.md](deploy/aws-snapshot/README.md) covers the budget
+alert, stack creation, M5 upload, repository variables, first run, costs (CloudFront always-free
+tier; S3 ≈ $0.50/month in requests and storage, from credits) and teardown. **Custom domain:**
+optional and free (ACM certificate in us-east-1 + a CNAME at the registrar, no Route 53); the guide
+has the GoDaddy steps for <https://retail-forecast.ganesh-valtule.in> *(after setup)*.
+
+**2. Full stack on EC2 - on-demand live demos.** The whole Compose stack (live API, Postgres,
+MLflow, scheduler) on one instance that you start for a demo and stop afterwards
+(≈ $0.10-0.12/hour on m7i-flex.large). Tag `v1-fullstack-ec2` and `main` both work. Guide,
+instance sizing, IAM policy and security group: [deploy/ec2/README.md](deploy/ec2/README.md).
+The push-to-deploy workflow (`.github/workflows/deploy.yml`) stays off unless the repository
+variable `DEPLOY_ENABLED=true` is set.

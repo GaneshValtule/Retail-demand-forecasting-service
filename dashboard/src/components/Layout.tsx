@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { Link, NavLink, Outlet, useLocation, useOutletContext, useSearchParams } from "react-router-dom";
 import {
   api,
+  IS_STATIC,
   type ItemsResponse,
   type MetricsResponse,
   type OverviewResponse,
@@ -42,6 +43,8 @@ export function Layout() {
   const items = useApi((s) => api.items(store!, s), [store], has);
   const recs = useApi((s) => api.recommendations(store!, s), [store], has);
   const metrics = useApi((s) => api.metrics(s), []);
+  // Static builds read snapshot.json for the "Snapshot of ..." line.
+  const snapshot = useApi((s) => api.snapshot(s), [], IS_STATIC);
 
   useEffect(() => {
     if (!store && stores.data && stores.data.length > 0) {
@@ -60,6 +63,7 @@ export function Layout() {
   const rows = useMemo(() => buildRows(items.data?.items, recs.data?.items), [items.data, recs.data]);
   const search = store ? `?store=${encodeURIComponent(store)}` : "";
   const asOf = overview.data?.run_date ?? items.data?.run_date ?? null;
+  const snapAsOf = snapshot.data?.data_as_of ?? asOf;
   const critical = (metrics.data?.alerts ?? []).some((a) => a.level === "critical");
   const onReliability = location.pathname.startsWith("/reliability");
 
@@ -103,7 +107,15 @@ export function Layout() {
                 </select>
               </label>
             )}
-            <span className="mast__asof">{asOf ? `Data to ${fmtDate(asOf)}` : ""}</span>
+            <span className="mast__asof">
+              {IS_STATIC
+                ? snapAsOf
+                  ? `Snapshot of ${fmtDate(snapAsOf)} · updated daily`
+                  : "Snapshot · updated daily"
+                : asOf
+                  ? `Data to ${fmtDate(asOf)}`
+                  : ""}
+            </span>
           </div>
         </div>
         <nav className="nav" aria-label="Main">
@@ -130,8 +142,12 @@ export function Layout() {
       </main>
       <footer className="foot">
         <p>
-          {asOf ? `Figures as of ${fmtDay(asOf)}, refreshed daily.` : "Figures refresh daily."} Questions → inventory
-          team.
+          {IS_STATIC
+            ? `Snapshot of ${snapAsOf ? fmtDay(snapAsOf) : "the latest data"}, published daily.`
+            : asOf
+              ? `Figures as of ${fmtDay(asOf)}, refreshed daily.`
+              : "Figures refresh daily."}{" "}
+          Questions → inventory team.
         </p>
         <NavLink to={{ pathname: "/how-it-works", search }} className="foot__link">
           How the figures are worked out

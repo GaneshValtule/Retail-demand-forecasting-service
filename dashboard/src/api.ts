@@ -1,7 +1,25 @@
-// Typed client for the forecasting API. All paths are relative to API_BASE.
+// Typed client for the forecasting API.
+//
+// Two build-time modes (VITE_DATA_MODE):
+//  - "live" (default): GET ${API_BASE}/items?store=CA_1 etc. against the FastAPI service.
+//  - "static": the same responses read from a daily JSON snapshot, e.g. ${API_BASE}/stores/CA_1/items.json.
+//
+// API_BASE comes from VITE_API_BASE (default "/api" live, "./data" static). A relative value is resolved
+// against the app root (origin + Vite BASE_URL), never against the current route, so deep links such as
+// /products/FOODS_1_001 still fetch <root>/data/... . Absolute paths and full URLs are used as given.
 
-const rawBase = import.meta.env.VITE_API_BASE;
-export const API_BASE = (rawBase && rawBase.trim() !== "" ? rawBase : "/api").replace(/\/+$/, "");
+export const DATA_MODE: "live" | "static" = import.meta.env.VITE_DATA_MODE === "static" ? "static" : "live";
+export const IS_STATIC = DATA_MODE === "static";
+
+function resolveBase(raw: string | undefined): string {
+  const value = raw && raw.trim() !== "" ? raw.trim() : IS_STATIC ? "./data" : "/api";
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value) || value.startsWith("/")) return value.replace(/\/+$/, "");
+  // Relative: resolve against the app root, e.g. https://host/app/ + "./data" -> https://host/app/data
+  const root = new URL(import.meta.env.BASE_URL || "/", window.location.origin);
+  return new URL(value.replace(/\/*$/, "/"), root).href.replace(/\/+$/, "");
+}
+
+export const API_BASE = resolveBase(import.meta.env.VITE_API_BASE);
 
 export type ISODate = string;
 
@@ -177,6 +195,16 @@ export interface HealthResponse {
   model_version: string | null;
 }
 
+/** snapshot.json, written next to the data files in static mode. */
+export interface SnapshotInfo {
+  mode: "snapshot";
+  generated_at: string | null;
+  data_as_of: string | null;
+  model_version: string | null;
+  stores: string[];
+  git_commit: string | null;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -188,22 +216,63 @@ export class ApiError extends Error {
 
 type Params = Record<string, string | undefined | null>;
 
-async function get<T>(path: string, params?: Params, signal?: AbortSignal): Promise<T> {
-  const qs = new URLSearchParams();
-  if (params) {
-    for (const [k, v] of Object.entries(params)) {
-      if (v != null && v !== "") qs.set(k, v);
-    }
+const enc = (v: string | null | undefined) => encodeURIComponent(v ?? "");
+
+/** Maps an API request onto its snapshot file (static mode). */
+export function staticPath(path: string, params: Params = {}): string {
+  const store = enc(params.store);
+  switch (path) {
+    case "/items":
+    case "/overview":
+    case "/recommendations":
+      return `/stores/${store}${path}.json`;
+    case "/forecast":
+      return `/stores/${store}/forecast/${enc(params.item)}.json`;
+    default:
+      // /stores, /metrics, /health, /snapshot
+      return `${path}.json`;
   }
-  const query = qs.toString();
-  const url = `${API_BASE}${path}${query ? `?${query}` : ""}`;
+}
+
+async function get<T>(path: string, params?: Params, signal?: AbortSignal): Promise<T> {
+  let url: string;
+  if (IS_STATIC) {
+    url = `${API_BASE}${staticPath(path, params)}`;
+  } else {
+    const qs = new URLSearchParams();
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        if (v != null && v !== "") qs.set(k, v);
+      }
+    }
+    const query = qs.toString();
+    url = `${API_BASE}${path}${query ? `?${query}` : ""}`;
+  }
 
   let res: Response;
   try {
     res = await fetch(url, { signal, headers: { Accept: "application/json" } });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
-    throw new ApiError(0, "Could not reach the API. Is the service running?");
+    throw new ApiError(
+      0,
+      IS_STATIC ? "Could not load the snapshot data." : "Could not reach the API. Is the service running?",
+    );
+  }
+
+  if (IS_STATIC) {
+    // A CDN set to serve index.html for unknown paths answers a missing file with 200 + HTML,
+    // so anything that isn't JSON counts as "not in this snapshot".
+    const type = res.headers.get("content-type") ?? "";
+    if (res.status === 404 || res.status === 403 || (res.ok && type.includes("text/html"))) {
+      throw new ApiError(404, "Not in this snapshot.");
+    }
+    if (!res.ok) throw new ApiError(res.status, `${res.status} ${res.statusText}`.trim());
+    try {
+      return (await res.json()) as T;
+    } catch {
+      throw new ApiError(404, "Not in this snapshot.");
+    }
   }
 
   if (!res.ok) {
@@ -232,4 +301,6 @@ export const api = {
   overview: (store: string, signal?: AbortSignal) => get<OverviewResponse>("/overview", { store }, signal),
   metrics: (signal?: AbortSignal) => get<MetricsResponse>("/metrics", undefined, signal),
   health: (signal?: AbortSignal) => get<HealthResponse>("/health", undefined, signal),
+  /** Static mode only: snapshot metadata. */
+  snapshot: (signal?: AbortSignal) => get<SnapshotInfo>("/snapshot", undefined, signal),
 };

@@ -6,7 +6,7 @@ from sqlalchemy import inspect
 from retail_forecast import cli, db
 
 COMMANDS = ["download", "synth", "prepare", "backtest", "error-analysis", "simulate", "bootstrap",
-            "release-day", "daily", "tick", "retrain", "init-db", "serve"]
+            "release-day", "daily", "tick", "retrain", "init-db", "serve", "export-snapshot"]
 
 
 def test_help(capsys):

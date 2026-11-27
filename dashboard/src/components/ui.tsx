@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { IS_STATIC } from "../api";
 import type { Risk, Tone } from "../plain";
 import { riskNote } from "../plain";
 
@@ -16,7 +17,9 @@ export function ErrorBox({ error, onRetry }: { error: Error; onRetry?: () => voi
   return (
     <div className="state state--error" role="alert">
       <p>
-        Couldn't load figures. Check the forecasting service is running.
+        {IS_STATIC
+          ? "Couldn't load figures from the snapshot. Try reloading the page."
+          : "Couldn't load figures. Check the forecasting service is running."}
         <span className="state__detail">{error.message}</span>
       </p>
       {onRetry && (

@@ -219,6 +219,43 @@ Integration hooks (done by the ml agent once the coordinator says the owning age
 - `/metrics`: `+ anomalies: [{date, store_id, item_id|null, kind, score, sales, expected}]` (last 30 days, newest first, max 100),
   `+ risk: {pr_auc, baseline_pr_auc, recall_top50} | null` (live `model_versions` row)
 
+## Static snapshot (public site) — `snapshot.py`, `.github/workflows/snapshot.yml`, `deploy/aws-snapshot/`
+
+`python -m retail_forecast export-snapshot --out DIR [--stores CA_1 TX_1 | CA_1,TX_1] [--git-commit SHA]`
+(`snapshot.export_snapshot(cfg, out_dir, stores=None, git_commit=None) -> {out, stores: {id: n_forecasts}, files, mb, seconds, snapshot}`).
+It calls the real FastAPI app in-process (`TestClient`, `get_engine_dep` → `cfg.database_url`, `get_config` → `cfg`,
+TTL cache cleared), so every file is byte-for-byte the live response; any non-200 aborts. The tree is written to a
+temp sibling directory and swapped in (a failed export keeps the previous one). Holds the pipeline lock.
+
+Layout under `DIR` (= `<site>/data/`):
+
+| File | Content |
+|---|---|
+| `snapshot.json` | `{mode: "snapshot", generated_at: "YYYY-MM-DDTHH:MM:SSZ" (UTC), data_as_of: "YYYY-MM-DD" (max store_actuals.date of the exported stores) \| null, model_version, stores: [ids], git_commit}` |
+| `health.json`, `stores.json`, `metrics.json` | `GET /health`, `/stores`, `/metrics` |
+| `stores/{store}/items.json`, `overview.json`, `recommendations.json` | `GET /items?store=`, `/overview?store=`, `/recommendations?store=` |
+| `stores/{store}/forecast/{item_id}.json` | `GET /forecast?store=&item=`, one per item of `items.json` (3,049 for CA_1) |
+
+File names are `encodeURIComponent(id)`; ids that encoding would change (anything outside `[A-Za-z0-9_.~-]`) are
+rejected, because a percent-encoded S3 key is not matched by the decoded request path. Size for CA_1: 3,056 files,
+≈ 17 MB, ≈ 50 s (SQLite on local disk).
+
+Workflow `snapshot.yml` (daily 03:17 UTC + `workflow_dispatch` inputs `ticks` (default 1), `force_bootstrap`;
+`concurrency: snapshot`; runs only if `vars.SNAPSHOT_ENABLED == 'true'` on `main`): build image `base` → OIDC role
+`vars.AWS_ROLE_ARN` → `scripts/snapshot_state.sh pull` (`s3://$SNAPSHOT_BUCKET/state/data/` ↔ `RF_DATA_DIR=data/live`,
+excluding `m5/`) → if no `data/live/.bootstrapped` or forced: raw csvs from `state/m5/` (else Kaggle secrets, else
+`SNAPSHOT_DEMO=true` synth), `prepare`, `bootstrap`, push state → `tick --days N` (OMP_NUM_THREADS=4) →
+`export-snapshot --out build/data` → dashboard `npm ci && npm run build` with `VITE_DATA_MODE=static` (other VITE_* at
+defaults), `build/data` copied to `dist/data` → S3 `site/`: `assets/*` `max-age=31536000, immutable`, `data/*`
+`max-age=300` (`--delete`), other root files `max-age=0, s-maxage=300` → CloudFront invalidation `/`, `/index.html`,
+`/data/*` → prune old `assets/` → push state (`if: always()` when the tick succeeded) → artifact `reports/` + `run.log`.
+Variables: `AWS_ROLE_ARN`, `AWS_REGION`, `SNAPSHOT_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`, `SNAPSHOT_ENABLED`, optional
+`SNAPSHOT_STORES` (default CA_1), `SNAPSHOT_DEMO`; optional secrets `KAGGLE_USERNAME`/`KAGGLE_KEY`.
+
+Bucket layout: `site/` (CloudFront origin path `/site`, OAC, the only prefix CloudFront may read), `state/m5/` (raw M5
+csvs, uploaded once), `state/data/` (pipeline state). Stack `deploy/aws-snapshot/stack.yml`: CloudFront maps 403/404
+→ `/index.html` (200); optional `CustomDomainName` + `AcmCertificateArn` (us-east-1) add the alias and certificate.
+
 ## File ownership
 
 | Layer agent | Owns (may create/edit) |
@@ -449,3 +486,10 @@ a change request to the log below instead.
 - [api] `/items` adds `trend_8w: number[]` per item (dashboard sparklines): 8 weekly sums oldest first, ending at the store's
   latest `actuals.date`; one `GROUP BY item_id, week` query over `actuals` per store (date > latest - 56); `[]` if the store has
   no actuals; covered by the 30 s /items cache.
+- [dashboard] Static snapshot mode for the S3 + CloudFront site. Build with `VITE_DATA_MODE=static` (defaults: `VITE_API_BASE=./data`, `VITE_BASE_PATH=/`; set `VITE_BASE_PATH=/sub/` if not served from the bucket root), `npm ci && npm run build` in `dashboard/`, then upload `dist/` with the snapshot under `dist/data/`: `stores.json`, `metrics.json`, `health.json`, `snapshot.json`, `stores/<S>/{items,overview,recommendations}.json`, `stores/<S>/forecast/<item>.json` (store/item URL-encoded; files = exact live API JSON). Relative `VITE_API_BASE` resolves against origin + `VITE_BASE_PATH`, never the current route, so deep links work. CloudFront must map 403/404 to `/index.html` (200); a missing data file returned as that HTML is treated as 404. The live Docker image is unchanged (`VITE_DATA_MODE=live`, `VITE_API_BASE=/api`).
+- [snapshot] Static snapshot deployment (section "Static snapshot" above). New: `src/retail_forecast/snapshot.py`, CLI
+  `export-snapshot` (in `LOCKED_COMMANDS`; `httpx` logger quietened), `tests/test_snapshot.py`, `scripts/snapshot_state.sh`,
+  `.github/workflows/snapshot.yml`, `deploy/aws-snapshot/{stack.yml,README.md}`. The EC2 guide moved to
+  `deploy/ec2/README.md` together with `ec2-setup.sh` and `iam-policy.json` (on tag `v1-fullstack-ec2` they are still in
+  `deploy/`). Matches the `[dashboard]` static layout above: files are written under `dist/data/`, store/item names
+  URL-encoded (ids needing encoding are rejected). No API, db or config changes.
