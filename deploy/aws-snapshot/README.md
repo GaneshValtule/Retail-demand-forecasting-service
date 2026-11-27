@@ -7,7 +7,7 @@ publishes it to a private S3 bucket served by CloudFront. Nothing runs on AWS be
 runs: no EC2, no database server, no NAT, no load balancer.
 
 ```
-GitHub Actions (daily 03:17 UTC, or "Run workflow")
+GitHub Actions (weekly, Mon 03:17 UTC, or "Run workflow")
   ├─ restore pipeline state      s3://<bucket>/state/data/   (SQLite forecast store, models, feed)
   ├─ tick  (+ bootstrap the first time, from s3://<bucket>/state/m5/ raw M5 csvs)
   ├─ export-snapshot             every /stores /items /overview /recommendations /metrics /health
@@ -27,17 +27,17 @@ Files: [`stack.yml`](stack.yml) (CloudFormation: bucket, CloudFront, GitHub OIDC
 
 ## What it costs
 
-| Item | Usage (one store, CA_1, daily run) | Price | Per month |
+| Item | Usage (one store, CA_1, weekly run) | Price | Per month |
 |---|---|---|---|
-| CloudFront | a demo site: far below 1 TB out / 10 M requests | **always free** up to 1 TB + 10 M requests/month; first 1,000 invalidation paths free (the workflow uses 3/day) | $0 |
+| CloudFront | a demo site: far below 1 TB out / 10 M requests | **always free** up to 1 TB + 10 M requests/month; first 1,000 invalidation paths free (the workflow uses 3/run) | $0 |
 | S3 storage | site ≈ 20 MB, raw M5 csvs ≈ 0.33 GB, pipeline state ≈ 0.2 GB + ≈ 30 MB per promoted model | $0.023/GB-month | ≈ $0.01-0.03 |
-| S3 requests | ≈ 3,100 PUTs per run (every forecast file changes daily) ≈ 93k/month; GETs from CloudFront negligible | $0.005 per 1,000 PUT | ≈ $0.47 |
+| S3 requests | ≈ 3,100 PUTs per run (every forecast file changes each run) ≈ 13k/month; GETs from CloudFront negligible | $0.005 per 1,000 PUT | ≈ $0.07 |
 | S3 → CloudFront transfer | | free | $0 |
 | ACM certificate (custom domain) | | public certificates are free | $0 |
-| GitHub Actions | ≈ 5-40 min/day on `ubuntu-24.04` | free for public repositories | $0 |
-| **Total** | | | **≈ $0.50/month, paid from the $100 credit** |
+| GitHub Actions | ≈ 20-45 min/week on `ubuntu-24.04` | free for public repositories | $0 |
+| **Total** | | | **≈ $0.10/month, paid from the $100 credit** |
 
-Run the workflow weekly instead of daily (edit the `cron` line) and it is ≈ $0.12/month. DNS
+The schedule is weekly to keep this low; a daily schedule (edit the `cron` line, `ticks` 1) would be ≈ $0.50/month. DNS
 stays at your registrar: no Route 53 hosted zone ($0.50/month) is needed.
 
 > **AWS Free plan:** the credits last up to 6 months. Before they run out, AWS asks you to
@@ -142,7 +142,7 @@ roughly 20-40 minutes), then ticks, exports (≈ 3,050 JSON files, ≈ 17 MB, ab
 uploads. The run summary shows the site URL and `snapshot.json`; the artifact
 `snapshot-<run id>` holds `reports/` and `run.log`.
 
-After that the workflow runs by itself every day at 03:17 UTC and releases one simulated day.
+After that the workflow runs by itself every Monday at 03:17 UTC and releases one simulated week (7 days, including the weekly retrain and promotion check). The 90 held-back days last about 13 weeks; then run it once with `force_bootstrap` to start the replay again.
 Every 7th simulated day it retrains and applies the promotion rule (that run takes ≈ 10-25 min
 longer). Use **ticks** > 1 on a manual run to fast-forward. The feed holds 90 days
 (`data.holdout_days`); once they are all released the site keeps showing the last day - run

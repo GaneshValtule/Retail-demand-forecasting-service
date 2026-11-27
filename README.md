@@ -9,7 +9,7 @@ the live one on a fair backtest. Python, LightGBM, scikit-learn, Optuna, MLflow,
 React, Docker Compose, AWS (S3 + CloudFront, optional EC2), GitHub Actions.
 
 **Live site:** <https://retail-forecast.ganesh-valtule.in> *(after setup)* - a static snapshot
-of the dashboard, refreshed daily by GitHub Actions (see [Deployment](#deployment)).
+of the dashboard, refreshed weekly by GitHub Actions (see [Deployment](#deployment)).
 
 | Model | Type | Job |
 |---|---|---|
@@ -53,7 +53,7 @@ AWS only stores and serves files:
 
 ```mermaid
 flowchart LR
-  cron["GitHub Actions<br/>daily 03:17 UTC"] --> pull["restore state<br/>(S3 state/)"]
+  cron["GitHub Actions<br/>weekly, Mon 03:17 UTC"] --> pull["restore state<br/>(S3 state/)"]
   pull --> tick["tick: next day,<br/>retrain weekly, forecast"]
   tick --> export["export-snapshot<br/>FastAPI app in-process -><br/>one JSON per API response"]
   export --> build["dashboard build<br/>VITE_DATA_MODE=static"]
@@ -109,7 +109,7 @@ cd dashboard && npm ci && VITE_DATA_MODE=static npm run build
 cp -r ../data/reports/snapshot/data dist/data && npx vite preview     # http://localhost:4173
 ```
 
-(One store: ~3,050 files, ~17 MB, about a minute.) The daily cloud version of this is
+(One store: ~3,050 files, ~17 MB, about a minute.) The weekly cloud version of this is
 [deploy/aws-snapshot](deploy/aws-snapshot/README.md).
 
 Offline evaluation (reports land in `./data/reports`):
@@ -194,7 +194,7 @@ is **not** comparable with the Kaggle leaderboard (that needs all 10 stores and 
 * Added a stockout-risk classifier (PR-AUC 0.51 vs 0.45 for logistic regression) and reorder
   recommendations that cut simulated stockout days by **9%** at equal inventory (or need **7%**
   less stock for the same stockouts) versus a seasonal-naive policy, served as a FastAPI and React
-  service with weekly retraining and drift monitoring, published daily to AWS (S3 + CloudFront)
+  service with weekly retraining and drift monitoring, published weekly to AWS (S3 + CloudFront)
   by a GitHub Actions pipeline at ≈ $0/month. *(AWS part pending deployment.)*
 
 ## Assumptions (configurable in `config/config.yaml`)
@@ -243,7 +243,7 @@ is **not** comparable with the Kaggle leaderboard (that needs all 10 stores and 
   global model; it is kept for the error breakdown and the classifier.
 * **Tuning** with 3 trials found nothing better than the defaults; a real search needs 30+ trials
   (hours on one store).
-* **Public site is a daily snapshot.** It shows the state after the last workflow run (one
+* **Public site is a weekly snapshot.** It shows the state after the last workflow run (one
   simulated day per day), not a live API; the 90-day feed then runs out and needs a
   `force_bootstrap` run to restart. The live system needs the EC2 path.
 * **Single EC2 box (live demos).** Postgres, MLflow and training share one instance; no high
@@ -293,7 +293,7 @@ Compose stack; make `tests`, `dashboard` and `compose` required checks to block 
 
 Two paths; only the first runs all the time.
 
-**1. Static snapshot - the public site (≈ $0/month).** `.github/workflows/snapshot.yml` runs daily
+**1. Static snapshot - the public site (≈ $0/month).** `.github/workflows/snapshot.yml` runs weekly
 (03:17 UTC, or manually with `ticks` / `force_bootstrap`): restore the pipeline state from a private
 S3 prefix, `tick`, `export-snapshot`, build the dashboard with `VITE_DATA_MODE=static`, sync it to a
 private S3 bucket served by CloudFront (Origin Access Control, HTTPS, SPA routing), invalidate, save

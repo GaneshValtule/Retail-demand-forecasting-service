@@ -18,13 +18,13 @@ name: Snapshot
 
 on:
   schedule:
-    - cron: "17 3 * * *"          # daily, 03:17 UTC
+    - cron: "17 3 * * 1"          # weekly, Mondays 03:17 UTC (releases one simulated week)
   workflow_dispatch:
     inputs:
       ticks:
         description: Simulated days to release in this run
         type: number
-        default: 1
+        default: 7
       force_bootstrap:
         description: Start over (prepare + bootstrap from the raw M5 csvs)
         type: boolean
@@ -49,7 +49,7 @@ jobs:
       CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
       RF_STORES: ${{ vars.SNAPSHOT_STORES || 'CA_1' }}
       SNAPSHOT_DEMO: ${{ vars.SNAPSHOT_DEMO || 'false' }}
-      TICKS: ${{ inputs.ticks || 1 }}
+      TICKS: ${{ inputs.ticks || 7 }}
       FORCE_BOOTSTRAP: ${{ inputs.force_bootstrap && 'true' || 'false' }}
       STATE_DIR: data/live          # RF_DATA_DIR on the runner (mounted at /app/data/live)
       EXPORT_DIR: build/data        # export-snapshot output

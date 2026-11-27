@@ -76,7 +76,7 @@ export function Layout() {
   } else if (stores.error) {
     body = <ErrorBox error={stores.error} onRetry={stores.reload} />;
   } else {
-    body = <Empty title="No stores yet. They appear after the first daily update." />;
+    body = <Empty title="No stores yet. They appear after the first update." />;
   }
 
   const storeInfo = (stores.data ?? []).find((s) => s.store_id === store);
@@ -110,8 +110,8 @@ export function Layout() {
             <span className="mast__asof">
               {IS_STATIC
                 ? snapAsOf
-                  ? `Snapshot of ${fmtDate(snapAsOf)} · updated daily`
-                  : "Snapshot · updated daily"
+                  ? `Snapshot of ${fmtDate(snapAsOf)} · updated weekly`
+                  : "Snapshot · updated weekly"
                 : asOf
                   ? `Data to ${fmtDate(asOf)}`
                   : ""}
@@ -143,7 +143,7 @@ export function Layout() {
       <footer className="foot">
         <p>
           {IS_STATIC
-            ? `Snapshot of ${snapAsOf ? fmtDay(snapAsOf) : "the latest data"}, published daily.`
+            ? `Snapshot of ${snapAsOf ? fmtDay(snapAsOf) : "the latest data"}, published weekly.`
             : asOf
               ? `Figures as of ${fmtDay(asOf)}, refreshed daily.`
               : "Figures refresh daily."}{" "}
