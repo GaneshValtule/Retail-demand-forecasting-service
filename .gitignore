@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+data/
+mlruns/
+*.db
+.env
+dashboard/node_modules/
+dashboard/dist/
+m5-forecasting-accuracy/
+node_modules/
+dist/
+*.zip
+.code-review-graph/

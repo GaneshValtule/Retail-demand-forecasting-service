@@ -1,0 +1,10 @@
+.git
+.venv
+data
+mlruns
+**/__pycache__
+**/.pytest_cache
+dashboard
+*.md
+!README.md
+m5-forecasting-accuracy

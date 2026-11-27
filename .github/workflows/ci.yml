@@ -1,0 +1,68 @@
+# CI on every push and pull request. Make "tests", "dashboard" and "compose" required
+# status checks on main (Settings > Branches) so failing changes cannot be merged.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build image (target base)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: base
+          tags: rf-base:ci
+          load: true
+          cache-from: type=gha,scope=rf-base
+          cache-to: type=gha,mode=max,scope=rf-base
+      - name: pytest (SQLite + synthetic data)
+        run: |
+          docker run --rm -v "$PWD:/app" -w /app \
+            -e PYTHONPATH=/app/src -e RF_DATA_DIR=/tmp/rf-data -e OMP_NUM_THREADS=2 \
+            rf-base:ci pytest -q -p no:cacheprovider
+
+  dashboard:
+    name: dashboard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+
+  compose:
+    name: compose
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate docker-compose.yml (defaults and .env.example)
+        run: |
+          docker compose config -q
+          docker compose --env-file .env.example config -q
+      - name: Build all images
+        run: docker compose build

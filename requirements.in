@@ -1,0 +1,19 @@
+# Top-level dependencies. requirements.txt is the fully pinned lock generated from this.
+pandas
+numpy
+pyarrow
+scipy
+lightgbm
+pyyaml
+sqlalchemy
+psycopg[binary]
+fastapi
+uvicorn[standard]
+pydantic
+mlflow-skinny
+boto3
+kaggle
+httpx
+pytest
+scikit-learn
+optuna

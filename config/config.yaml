@@ -1,0 +1,114 @@
+# Central configuration. Paths and the database URL can be overridden with
+# environment variables (see retail_forecast/config.py).
+
+data:
+  # Directory holding the three M5 csv files (sales_train_evaluation.csv,
+  # sell_prices.csv, calendar.csv). Overridden by RF_RAW_DIR.
+  m5_dir: data/m5
+  # Working directories. Overridden by RF_DATA_DIR (parent of everything below).
+  root: data
+  # Stores to model. Start with one store; set to null (or list all ten) to
+  # scale up. The official WRMSSE needs all ten stores.
+  stores: [CA_1]
+  # Days held back from the end of the dataset and released one per tick.
+  holdout_days: 90
+
+features:
+  min_lag: 28
+  lags: [28, 35, 42, 56]
+  rolling_windows: [7, 28, 56]
+  # Only rows from the last N days before a cut-off are used for training.
+  # Keeps training fast; set to null to use all history.
+  train_window_days: 730
+
+model:
+  seed: 42
+  num_boost_round: 300
+  early_stopping_rounds: null
+  quantiles: [0.1, 0.5, 0.9]
+  tweedie_variance_power: 1.1
+  # Widen/narrow the q10-q90 band so coverage hits the target. "holdout" fits the
+  # scale on the 28 days before the cut-off with 3 extra quantile boosters.
+  calibration:
+    method: holdout       # holdout | insample | none
+    target: 0.8
+    window: 28
+  params:
+    learning_rate: 0.1
+    num_leaves: 127
+    min_data_in_leaf: 100
+    feature_fraction: 0.8
+    bagging_fraction: 0.8
+    bagging_freq: 1
+    lambda_l2: 0.1
+    max_bin: 255
+    verbose: -1
+    num_threads: 0
+
+backtest:
+  folds: 3
+  horizon: 28
+
+decision:
+  lead_time_days: 3
+  review_days: 7
+  # Starting stock per product = ceil(days_of_cover * mean daily sales over the
+  # last 28 days before the simulation starts).
+  initial_days_of_cover: 14
+  # Retrain the LightGBM models every N days inside the 90-day simulation.
+  # 0 = train once at the start (fast).
+  sim_retrain_every: 0
+
+mlops:
+  retrain_every_days: 7
+  promotion:
+    min_wrmsse_improvement: 0.01   # candidate must be >= 1% better
+    coverage_low: 0.75
+    coverage_high: 0.85
+  monitoring:
+    # Live item-level daily WAPE (28 days). Real M5 CA_1 runs at ~0.75 (backtest 0.76,
+    # mostly slow sellers with 77% zero days), so alert at ~1.2x / ~1.45x of that.
+    wape_warning: 0.90
+    wape_critical: 1.10
+    psi_warning: 0.10
+    psi_critical: 0.25
+  # Item-level actuals and forecasts older than this are pruned from Postgres.
+  db_history_days: 180
+
+storage:
+  # Set S3_BUCKET in the environment to mirror raw files and model artifacts.
+  s3_prefix: retail-forecast
+
+ml:
+  segmentation:
+    n_clusters: 4
+    window_days: 364        # history used for segment stats
+    # Add each product's segment as a LightGBM feature (codes from the window ending
+    # at d - min_lag, leakage-safe). On synthetic data it costs ~1% WRMSSE.
+    as_feature: true
+  anomaly:
+    contamination: 0.002    # expected share of anomalous item-days
+    history_days: 90        # item-days used to fit the Isolation Forest
+    exclude_from_training: true
+    n_estimators: 200       # Isolation Forest trees
+    # An item-day is only flagged when it is also far from its expected value:
+    # |sales - expected| >= min_abs_dev units and ratio >= min_ratio (either direction).
+    min_abs_dev: 3.0
+    min_ratio: 2.0
+    store_threshold: 5.0    # robust z-score above which a whole store-day is flagged (x2 on event days)
+  stockout:
+    horizon_days: 7         # label: stock hits zero within this many days
+    panel_days: 364         # days of simulated inventory used to train the classifier
+    panel_stride: 1         # offline `stockout` command: sample every Nth day for the panel
+    # Live pipeline (bootstrap/retrain) panel stride. Keep it coprime with
+    # decision.review_days (7) or every panel day sits at the same review phase.
+    pipeline_stride: 3
+    top_k: 50               # recall among the K highest-risk products per store and day
+    num_boost_round: 200    # LightGBM classifier rounds
+    pos_weight: balanced    # scale_pos_weight = neg/pos ("balanced") or sqrt(neg/pos) ("sqrt")
+    threshold_days: 28      # last N panel days pick the F1-optimal decision thresholds
+    params: {}              # overrides of the classifier's LightGBM params (ml/stockout.py DEFAULT_LGB)
+  tuning:
+    enabled: false          # use tuned params from reports/tuning.json when true
+    n_trials: 30
+    timeout_seconds: 3600

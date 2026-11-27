@@ -1,0 +1,6 @@
+# Scheduler crontab (supercronic). One tick = one simulated day.
+# The schedule token below is replaced with $TICK_SCHEDULE (default "*/10 * * * *",
+# i.e. one simulated day every 10 minutes) by docker/entrypoint-scheduler.sh.
+# Weekly retraining is not a separate job: the daily pipeline retrains itself
+# every mlops.retrain_every_days (7) simulated days and applies the promotion rule.
+@TICK_SCHEDULE@ /app/docker/tick.sh

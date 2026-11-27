@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retail-forecast"
+version = "1.0.0"
+description = "M5 demand forecasting with LightGBM quantiles, reorder decisions and MLOps"
+requires-python = ">=3.12"
+
+[project.scripts]
+rf = "retail_forecast.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"

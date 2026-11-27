@@ -1,0 +1,8 @@
+# Normalise line endings; shell scripts and cron files must stay LF to run in Linux containers.
+* text=auto
+*.sh text eol=lf
+docker/crontab text eol=lf
+Dockerfile text eol=lf
+*.yml text eol=lf
+*.png binary
+*.svg text

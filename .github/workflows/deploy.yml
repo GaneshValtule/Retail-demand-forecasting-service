@@ -1,0 +1,73 @@
+# Deploy to the EC2 instance after CI succeeded for a push to main.
+# Secrets: EC2_HOST, EC2_USER, EC2_SSH_KEY (private key, PEM/OpenSSH format).
+# Optional secrets: EC2_HOST_KEY (the host's "known_hosts" line; recommended, otherwise the
+# key is trusted on first use via ssh-keyscan) and EC2_APP_DIR (default ~/retail-forecast).
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - name: Configure SSH
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_HOST_KEY: ${{ secrets.EC2_HOST_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          if [ -n "$EC2_HOST_KEY" ]; then
+            printf '%s\n' "$EC2_HOST_KEY" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -T 15 -H "$EC2_HOST" > ~/.ssh/known_hosts
+          fi
+      - name: Pull and restart on EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          APP_DIR: ${{ secrets.EC2_APP_DIR || '~/retail-forecast' }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o ServerAliveInterval=30 \
+            "$EC2_USER@$EC2_HOST" "APP_DIR=$APP_DIR bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "$(eval echo "$APP_DIR")"
+          git fetch --prune origin main
+          git checkout -q main
+          git pull --ff-only origin main
+          docker compose up -d --build --remove-orphans
+          docker image prune -f >/dev/null
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8000/health; then
+              echo "api healthy"; docker compose ps; exit 0
+            fi
+            sleep 5
+          done
+          echo "api did not become healthy" >&2
+          docker compose ps
+          docker compose logs --tail=100 api
+          exit 1
+          REMOTE
+      - name: Remove key
+        if: always()
+        run: rm -f ~/.ssh/id_deploy

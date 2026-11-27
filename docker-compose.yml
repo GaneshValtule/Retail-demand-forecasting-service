@@ -1,0 +1,165 @@
+# Whole system: `docker compose up -d --build` (config from .env, see .env.example).
+#   postgres   forecasts, recommendations, actuals, metrics
+#   mlflow     experiment tracking (sqlite backend, artifacts served by the server)
+#   api        FastAPI on :8000 (published on 127.0.0.1 only; the dashboard proxies /api/)
+#   scheduler  first start: data + prepare + bootstrap; then supercronic runs `tick`
+#   dashboard  React SPA behind nginx on ${DASHBOARD_PORT:-8080}
+name: ${COMPOSE_PROJECT_NAME:-retail-forecast}
+
+x-python-env: &python-env
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-forecast}:${POSTGRES_PASSWORD:-forecast}@postgres:5432/${POSTGRES_DB:-forecast}
+  MLFLOW_TRACKING_URI: http://mlflow:5000
+  RF_DATA_DIR: /app/data
+  RF_RAW_DIR: /app/data/m5
+  RF_STORES: ${RF_STORES:-CA_1}
+  RF_DEMO: ${RF_DEMO:-0}
+  S3_BUCKET: ${S3_BUCKET:-}
+  AWS_REGION: ${AWS_REGION:-us-east-1}
+  AWS_DEFAULT_REGION: ${AWS_REGION:-us-east-1}
+  TZ: UTC
+  # LightGBM threads (num_threads: 0 -> OMP_NUM_THREADS). Empty = vCPUs - 1 (docker/env.sh).
+  # Oversubscribed OpenMP threads spin and can make training 100x slower.
+  OMP_NUM_THREADS: ${OMP_NUM_THREADS:-}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16.16-alpine3.24
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-forecast}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forecast}
+      POSTGRES_DB: ${POSTGRES_DB:-forecast}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    logging: *logging
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.18.0
+    restart: unless-stopped
+    environment:
+      # MLflow 3.x otherwise starts a GenAI job runner (~7 huey consumers, ~1.6 GB RAM).
+      # Only classic tracking is used here.
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --workers=1
+      - --backend-store-uri=sqlite:////mlflow/mlflow.db
+      - --serve-artifacts
+      - --artifacts-destination=/mlflow/artifacts
+      - --default-artifact-root=mlflow-artifacts:/
+      # Containers reach it as mlflow:5000; the host via an SSH tunnel to 127.0.0.1:5000.
+      - --allowed-hosts=mlflow,mlflow:5000,localhost,localhost:5000,127.0.0.1,127.0.0.1:5000
+    volumes:
+      - mlflow:/mlflow
+    ports:
+      - "127.0.0.1:${MLFLOW_PORT:-5000}:5000"
+    healthcheck:
+      # The image has no curl/wget.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    logging: *logging
+
+  api:
+    build:
+      context: .
+      target: app
+    image: rf-app:${RF_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      <<: *python-env
+      API_WORKERS: ${API_WORKERS:-2}
+    volumes:
+      - data:/app/data
+      - ${REPORTS_HOST_DIR:-./data/reports}:/app/data/reports
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    logging: *logging
+
+  scheduler:
+    build:
+      context: .
+      target: scheduler
+    image: rf-scheduler:${RF_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      <<: *python-env
+      TICK_SCHEDULE: ${TICK_SCHEDULE:-*/10 * * * *}
+      RF_M5_IMPORT_DIR: /import/m5
+      RF_FORCE_BOOTSTRAP: ${RF_FORCE_BOOTSTRAP:-0}
+      RF_DEMO_DAYS: ${RF_DEMO_DAYS:-900}
+      RF_DEMO_ITEMS_PER_DEPT: ${RF_DEMO_ITEMS_PER_DEPT:-8}
+      RF_DEMO_SEED: ${RF_DEMO_SEED:-42}
+      KAGGLE_USERNAME: ${KAGGLE_USERNAME:-}
+      KAGGLE_KEY: ${KAGGLE_KEY:-}
+    volumes:
+      - data:/app/data
+      - ${REPORTS_HOST_DIR:-./data/reports}:/app/data/reports
+      # Real M5 csvs on the host (copied into the volume on first bootstrap).
+      - ${M5_HOST_DIR:-./data/m5}:/import/m5:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      # Healthy once the first bootstrap has finished (can take minutes on real M5 data).
+      test: ["CMD", "test", "-f", "/app/data/.bootstrapped"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60m
+    logging: *logging
+
+  dashboard:
+    build:
+      context: ./dashboard
+    image: rf-dashboard:${RF_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "${DASHBOARD_PORT:-8080}:80"
+    depends_on:
+      # nginx resolves `api` per request (resolver 127.0.0.11 in dashboard/nginx.conf), so it
+      # keeps running when compose recreates the api; only the start order matters here.
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    logging: *logging
+
+volumes:
+  pgdata:
+  mlflow:
+  data:
