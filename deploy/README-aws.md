@@ -167,6 +167,10 @@ Repository secrets (Settings → Secrets and variables → Actions):
 | `EC2_HOST_KEY` | optional but recommended: output of `ssh-keyscan -t ed25519 <host>` |
 | `EC2_APP_DIR` | optional, default `~/retail-forecast` |
 
+Then add the repository **variable** `DEPLOY_ENABLED` = `true` (same page, Variables tab).
+Until it is set, the Deploy workflow is skipped after CI instead of failing; you can still
+trigger it manually from the Actions tab (Run workflow).
+
 `deploy.yml` runs after the `CI` workflow succeeds on a push to `main`: it SSHes in,
 `git pull --ff-only`, `docker compose up -d --build`, and waits for `/health`.
 Protect `main` with the CI checks (`tests`, `dashboard`, `compose`) as required status checks.

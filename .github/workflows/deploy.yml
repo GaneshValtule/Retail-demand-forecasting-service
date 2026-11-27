@@ -2,6 +2,10 @@
 # Secrets: EC2_HOST, EC2_USER, EC2_SSH_KEY (private key, PEM/OpenSSH format).
 # Optional secrets: EC2_HOST_KEY (the host's "known_hosts" line; recommended, otherwise the
 # key is trusted on first use via ssh-keyscan) and EC2_APP_DIR (default ~/retail-forecast).
+# Automatic deploys are opt-in: set the repository variable DEPLOY_ENABLED=true
+# (Settings -> Secrets and variables -> Actions -> Variables) once the EC2 host and the
+# secrets exist. Until then the job is skipped instead of failing. Manual runs
+# (workflow_dispatch) always attempt the deploy.
 name: Deploy
 
 on:
@@ -22,7 +26,8 @@ jobs:
   deploy:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (vars.DEPLOY_ENABLED == 'true' &&
+       github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
