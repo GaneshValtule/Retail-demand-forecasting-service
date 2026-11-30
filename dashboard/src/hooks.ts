@@ -147,6 +147,6 @@ export function useSort<T, K extends keyof T>(
 
 export function useDocumentTitle(title: string): void {
   useEffect(() => {
-    document.title = title ? `${title} – Sales & Stock Planner` : "Sales & Stock Planner";
+    document.title = title ? `${title} – Retail Demand Forecast` : "Retail Demand Forecast";
   }, [title]);
 }

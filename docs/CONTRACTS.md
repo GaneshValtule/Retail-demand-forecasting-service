@@ -493,3 +493,8 @@ a change request to the log below instead.
   `deploy/ec2/README.md` together with `ec2-setup.sh` and `iam-policy.json` (on tag `v1-fullstack-ec2` they are still in
   `deploy/`). Matches the `[dashboard]` static layout above: files are written under `dist/data/`, store/item names
   URL-encoded (ids needing encoding are rejected). No API, db or config changes.
+- [dashboard] One-page KPI dashboard replaces the multi-page app (no API, snapshot or config changes). Route `/` only;
+  analyses open in modals whose state is in the query (`?view=sku&id=`, `dept&id=`, `cat&id=`, `risk&band=`,
+  `cover&band=`, `segment&id=`, `order`, `sales`, `accuracy`, `health`, `stockout`, `how`; plus `store`, `cat`). Old
+  routes (`/order`, `/reorder`, `/products[/:id]`, `/reliability`, `/how-it-works`, `/health`) redirect to `/` with the
+  matching modal. All aggregations are client-side from `/items` + `/recommendations`; live and static modes unchanged.

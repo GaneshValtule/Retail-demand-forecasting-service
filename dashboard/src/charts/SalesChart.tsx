@@ -1,6 +1,16 @@
 import { useMemo } from "react";
-import { Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { fmtDay, fmtDayShort, fmtUnits } from "../format";
+import {
+  Area,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { fmtCompact, fmtDay, fmtDayShort, fmtUnits } from "../format";
 
 export interface SalesPoint {
   date: string;
@@ -31,7 +41,7 @@ export function toSalesPoint(p: {
   };
 }
 
-const TICK = { fill: "var(--muted)", fontSize: 12, fontFamily: "var(--mono)" };
+export const TICK = { fill: "var(--muted)", fontSize: 11 };
 
 function evenTicks(dates: string[], n: number): string[] {
   if (dates.length <= n) return dates;
@@ -39,68 +49,65 @@ function evenTicks(dates: string[], n: number): string[] {
   return Array.from({ length: n }, (_, i) => dates[Math.round(i * step)]);
 }
 
-interface LabelProps {
-  x?: number | string;
-  y?: number | string;
-  index?: number;
-}
-
-/** Recharts label renderer that writes `text` next to one data point only. */
-function endLabel(text: string, at: number, anchor: "start" | "end", dy: number, fill: string) {
-  // eslint-disable-next-line react/display-name
-  return (props: LabelProps) => {
-    if (props.index !== at || props.x == null || props.y == null) return <g />;
-    const x = Number(props.x) + (anchor === "start" ? 6 : -6);
-    return (
-      <text x={x} y={Number(props.y) + dy} textAnchor={anchor} fill={fill} fontSize={12} fontWeight={600}>
-        {text}
-      </text>
-    );
-  };
-}
-
 function TipBody({ p }: { p: SalesPoint }) {
   return (
     <div className="chart-tip">
       <div className="chart-tip__date">{fmtDay(p.date)}</div>
-      {p.actual != null && <div>Sold {fmtUnits(p.actual)}</div>}
-      {p.expected != null && <div>Expected {fmtUnits(p.expected)}</div>}
+      {p.actual != null && (
+        <div>
+          <span className="key key--actual" aria-hidden="true" /> Sold {fmtUnits(p.actual)}
+        </div>
+      )}
+      {p.expected != null && (
+        <div>
+          <span className="key key--expected" aria-hidden="true" /> Expected {fmtUnits(p.expected)}
+        </div>
+      )}
       {p.low != null && p.high != null && (
         <div>
-          Range {fmtUnits(p.low)}–{fmtUnits(p.high)}
+          <span className="key key--band" aria-hidden="true" /> Likely range {fmtUnits(p.low)}–{fmtUnits(p.high)}
         </div>
       )}
     </div>
   );
 }
 
-/** Actual sales, expected sales and a muted range band, labelled directly at the line ends. */
+export function SalesLegend() {
+  return (
+    <ul className="legend" aria-hidden="true">
+      <li>
+        <span className="key key--actual" /> Actual
+      </li>
+      <li>
+        <span className="key key--expected" /> Expected
+      </li>
+      <li>
+        <span className="key key--band" /> Likely range (8 in 10 days)
+      </li>
+    </ul>
+  );
+}
+
+/** Actual sales, expected sales and the likely-range band, with a "today" marker. */
 export function SalesChart({
   data,
   today,
   ariaLabel,
-  height = 340,
+  height = 300,
 }: {
   data: SalesPoint[];
   today: string | null;
   ariaLabel: string;
   height?: number;
 }) {
-  const ticks = useMemo(() => evenTicks(data.map((d) => d.date), 5), [data]);
-  const lastActual = useMemo(() => {
-    for (let i = data.length - 1; i >= 0; i--) if (data[i].actual != null) return i;
-    return -1;
-  }, [data]);
-  const lastForecast = useMemo(() => {
-    for (let i = data.length - 1; i >= 0; i--) if (data[i].expected != null) return i;
-    return -1;
-  }, [data]);
-  const hasForecast = lastForecast >= 0;
+  const ticks = useMemo(() => evenTicks(data.map((d) => d.date), 6), [data]);
 
   return (
     <div className="chart" role="img" aria-label={ariaLabel}>
+      <SalesLegend />
       <ResponsiveContainer width="100%" height={height}>
-        <ComposedChart data={data} margin={{ top: 22, right: hasForecast ? 64 : 12, bottom: 0, left: 0 }}>
+        <ComposedChart data={data} margin={{ top: 18, right: 12, bottom: 0, left: 0 }}>
+          <CartesianGrid vertical={false} stroke="var(--grid)" />
           <XAxis
             dataKey="date"
             ticks={ticks}
@@ -108,14 +115,14 @@ export function SalesChart({
             tickFormatter={(d: string) => fmtDayShort(d)}
             tick={TICK}
             tickLine={false}
-            axisLine={{ stroke: "var(--rule)" }}
+            axisLine={{ stroke: "var(--axis)" }}
             tickMargin={6}
           />
           <YAxis
-            width={40}
-            tickCount={3}
+            width={44}
+            tickCount={4}
             allowDecimals={false}
-            tickFormatter={(v: number) => fmtUnits(v)}
+            tickFormatter={(v: number) => fmtCompact(v)}
             tick={TICK}
             tickLine={false}
             axisLine={false}
@@ -133,38 +140,26 @@ export function SalesChart({
             dataKey="range"
             stroke="none"
             fill="var(--accent)"
-            fillOpacity={0.13}
+            fillOpacity={0.14}
             isAnimationActive={false}
             activeDot={false}
           />
-          {/* invisible line along the top of the band, only to carry its label */}
-          {hasForecast && (
-            <Line
-              dataKey="high"
-              stroke="none"
-              dot={false}
-              activeDot={false}
-              isAnimationActive={false}
-              label={endLabel("range", lastForecast, "start", -2, "var(--muted)")}
-            />
-          )}
           {today && (
             <ReferenceLine
               x={today}
-              stroke="var(--ink)"
-              strokeWidth={1}
-              label={{ value: "today", position: "top", fill: "var(--ink)", fontSize: 11 }}
+              stroke="var(--ink-2)"
+              strokeDasharray="3 3"
+              label={{ value: "Today", position: "top", fill: "var(--ink-2)", fontSize: 11 }}
             />
           )}
           <Line
             type="monotone"
             dataKey="actual"
-            stroke="var(--ink)"
-            strokeWidth={1.5}
+            stroke="var(--c-actual)"
+            strokeWidth={1.75}
             dot={false}
-            activeDot={{ r: 3 }}
+            activeDot={{ r: 4, stroke: "var(--card)", strokeWidth: 2 }}
             isAnimationActive={false}
-            label={endLabel("actual", lastActual, "end", -10, "var(--ink)")}
           />
           <Line
             type="monotone"
@@ -172,9 +167,8 @@ export function SalesChart({
             stroke="var(--accent)"
             strokeWidth={2}
             dot={false}
-            activeDot={{ r: 3 }}
+            activeDot={{ r: 4, stroke: "var(--card)", strokeWidth: 2 }}
             isAnimationActive={false}
-            label={endLabel("expected", lastForecast, "start", 10, "var(--accent)")}
           />
         </ComposedChart>
       </ResponsiveContainer>

@@ -117,6 +117,10 @@ export interface ProductRow {
   dept: string;
   /** Secondary label: "Foods · Dept 1" */
   sub: string;
+  /** Raw codes: "FOODS", "FOODS_3", "fast_steady" (segment null when not grouped). */
+  catId: string;
+  deptId: string;
+  segmentId: string | null;
   /** Weekly units, last 8 complete weeks, oldest first ([] when unknown). */
   trend: number[];
   segment: string | null;
@@ -160,8 +164,13 @@ export function buildRows(items: ItemSummary[] = [], recs: RecommendationRow[] =
     const flag = rec?.stockout_flag ?? item?.stockout_flag ?? null;
     const risk = riskOf(prob, flag);
     const label = productLabel(id, cat, dept);
+    const parts = id.split("_");
+    const seg = item?.segment ?? rec?.segment ?? null;
     rows.push({
       id,
+      catId: (cat || parts[0] || "").toUpperCase(),
+      deptId: dept || (parts.length >= 2 ? `${parts[0]}_${parts[1]}` : ""),
+      segmentId: seg && seg.trim() ? seg : null,
       category: label.category,
       dept: label.dept,
       sub: label.sub,

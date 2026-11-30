@@ -10,6 +10,15 @@ export function fmtUnits(v: number | null | undefined): string {
 }
 
 /** Fractions (0.123) as whole percentages ("12%"), or with decimals if asked. */
+/** Headline figures: 1,284 / 12.9K / 4.2M. */
+export function fmtCompact(v: number | null | undefined): string {
+  if (!isNum(v)) return DASH;
+  const a = Math.abs(v);
+  if (a < 10_000) return intFmt.format(Math.round(v));
+  if (a < 1_000_000) return `${(v / 1000).toFixed(a < 100_000 ? 1 : 0)}K`;
+  return `${(v / 1_000_000).toFixed(1)}M`;
+}
+
 export function fmtPct(v: number | null | undefined, digits = 0): string {
   return isNum(v) ? `${(v * 100).toFixed(digits)}%` : DASH;
 }
