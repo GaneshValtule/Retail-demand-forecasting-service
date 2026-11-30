@@ -129,6 +129,12 @@ export interface ProductRow {
   order: number | null;
   risk: Risk;
   riskLevel: number;
+  /** Model's chance of running out within 7 days (0–1), null when not scored. */
+  riskProb: number | null;
+  /** Simple reorder-rule stock check: true = may run out before the next delivery. */
+  ruleFlag: boolean | null;
+  /** Sort key: the model's chance, falling back to the stock check (0.5 / 0) when unscored. */
+  riskScore: number | null;
   /** Days the current stock lasts at the expected rate. */
   daysLeft: number | null;
 }
@@ -150,7 +156,9 @@ export function buildRows(items: ItemSummary[] = [], recs: RecommendationRow[] =
     const dept = item?.dept_id ?? rec?.dept_id ?? "";
     const onHand = rec?.on_hand ?? item?.on_hand ?? null;
     const expected28 = item ? item.forecast_28d : null;
-    const risk = riskOf(rec?.stockout_prob ?? item?.stockout_prob, rec?.stockout_flag ?? item?.stockout_flag);
+    const prob = rec?.stockout_prob ?? item?.stockout_prob ?? null;
+    const flag = rec?.stockout_flag ?? item?.stockout_flag ?? null;
+    const risk = riskOf(prob, flag);
     const label = productLabel(id, cat, dept);
     rows.push({
       id,
@@ -166,6 +174,9 @@ export function buildRows(items: ItemSummary[] = [], recs: RecommendationRow[] =
       order: rec?.order_qty ?? null,
       risk,
       riskLevel: risk.level,
+      riskProb: prob != null && Number.isFinite(prob) ? prob : null,
+      ruleFlag: flag,
+      riskScore: prob != null && Number.isFinite(prob) ? prob : flag == null ? null : flag ? 0.5 : 0,
       daysLeft: daysOfStock(onHand, expected28),
     });
     seen.add(id);

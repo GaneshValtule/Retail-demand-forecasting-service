@@ -104,6 +104,28 @@ export function assessReliability(m: MetricsResponse | null | undefined): Reliab
         : `${fmtUnits(n)} ${plural(n, "day")} flagged in the last 30 days and left out of training.`,
   });
 
+  const risk = m.risk;
+  if (risk && risk.pr_auc != null) {
+    const base = risk.baseline_pr_auc;
+    const better = base == null || risk.pr_auc > base;
+    const share =
+      risk.pr_auc >= 0.45 && risk.pr_auc <= 0.55 ? "about half" : `about ${fmtPct(risk.pr_auc)}`;
+    checks.push({
+      key: "stockout",
+      tone: better ? "green" : "amber",
+      label: "Stockout warnings",
+      text:
+        `Of the items flagged as likely to run out, ${share} really run out within 7 days` +
+        (base != null ? ` (score ${risk.pr_auc.toFixed(2)} vs ${base.toFixed(2)} for a simpler model)` : "") +
+        "." +
+        (risk.recall_top50 != null
+          ? ` Each store's top 50 catch ${fmtPct(risk.recall_top50)} of real run-outs.`
+          : ""),
+    });
+  } else {
+    checks.push({ key: "stockout", tone: "neutral", label: "Stockout warnings", text: "Not trained yet." });
+  }
+
   const age = daysAgo(m.trained_at);
   const last = m.promotions?.[0];
   const weekly = !last
@@ -128,7 +150,7 @@ export function assessReliability(m: MetricsResponse | null | undefined): Reliab
     });
   }
 
-  const scored = checks.filter((c) => ["accuracy", "error", "range", "data", "alerts"].includes(c.key) && c.tone !== "neutral");
+  const scored = checks.filter((c) => ["accuracy", "error", "range", "data", "stockout", "alerts"].includes(c.key) && c.tone !== "neutral");
   if (scored.length === 0) return { checks, verdict: "Not yet rated", tone: "neutral", line: "Not enough history to rate yet." };
   const reds = scored.filter((c) => c.tone === "red").length;
   const ambers = scored.filter((c) => c.tone === "amber").length;

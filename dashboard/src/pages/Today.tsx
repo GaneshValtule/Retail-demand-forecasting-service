@@ -2,13 +2,27 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useStoreData } from "../components/Layout";
 import { SalesChart, toSalesPoint } from "../components/SalesChart";
-import { Big, Empty, ErrorBox, ItemCell, Lead, Loading, Note, PageHead, Section, StatusWord } from "../components/ui";
+import {
+  Big,
+  Empty,
+  ErrorBox,
+  ItemCell,
+  Lead,
+  Loading,
+  Note,
+  PageHead,
+  RISK_FOOTNOTE,
+  RiskPct,
+  Section,
+  StatusWord,
+} from "../components/ui";
 import { addDays, fmtChange, fmtDay, fmtUnits, fmtWeekday } from "../format";
 import { useDocumentTitle } from "../hooks";
-import { plural, type Tone } from "../plain";
+import { daysShort, plural, type Tone } from "../plain";
 import { assessReliability } from "../reliability";
 
 const TOP_N = 5;
+const TOP_RISK = 10;
 
 export default function Today() {
   useDocumentTitle("Today");
@@ -36,6 +50,13 @@ export default function Today() {
     [rows],
   );
   const short = rows.filter((r) => r.riskLevel >= 3);
+  // Items the stockout model has scored, most likely to run out first.
+  const scored = useMemo(
+    () => rows.filter((r) => r.riskProb != null).sort((a, b) => (b.riskProb ?? 0) - (a.riskProb ?? 0)),
+    [rows],
+  );
+  const likely = scored.filter((r) => (r.riskProb ?? 0) >= 0.5).length;
+  const watch = scored.filter((r) => (r.riskProb ?? 0) >= 0.25 && (r.riskProb ?? 0) < 0.5).length;
   const rel = assessReliability(metrics.data);
 
   if ((overview.loading && !overview.data) || (recs.loading && !recs.data)) return <Loading />;
@@ -61,12 +82,19 @@ export default function Today() {
           ? `Order today: ${fmtUnits(toOrder.length)} ${plural(toOrder.length, "line")}, ${fmtUnits(units)} units.`
           : "Nothing to order today.",
     },
-    short.length > 0
-      ? {
-          text: `${fmtUnits(short.length)} ${plural(short.length, "item")} likely to run short before ${deliveryWord}.`,
-          tone: "red",
-        }
-      : { text: `No items look likely to run short before ${deliveryWord}.` },
+    scored.length > 0
+      ? likely > 0
+        ? {
+            text: `${fmtUnits(likely)} ${plural(likely, "item")} likely to run out within 7 days; ${fmtUnits(watch)} more to watch.`,
+            tone: "red",
+          }
+        : { text: `No items likely to run out within 7 days; ${fmtUnits(watch)} to watch.` }
+      : short.length > 0
+        ? {
+            text: `${fmtUnits(short.length)} ${plural(short.length, "item")} likely to run short before ${deliveryWord}.`,
+            tone: "red",
+          }
+        : { text: `No items look likely to run short before ${deliveryWord}.` },
   ];
   if (sales.next28 != null) {
     lines.push({
@@ -81,6 +109,76 @@ export default function Today() {
     <div className="page">
       <PageHead title="Today" dateline={asOf ? fmtDay(asOf) : undefined} />
       <Lead lines={lines} />
+
+      <Section
+        label="Running out"
+        aside={
+          <Link to={`/order${search}`} className="go">
+            See all on the order sheet
+          </Link>
+        }
+      >
+        {scored.length === 0 ? (
+          <p>
+            {short.length > 0
+              ? `${fmtUnits(short.length)} ${plural(short.length, "item")} may run out before ${deliveryWord} (simple stock check). Stockout chances appear once the model has scored items.`
+              : "No stockout scores yet."}
+          </p>
+        ) : (
+          <>
+            <Big
+              value={fmtUnits(likely)}
+              unit={`${plural(likely, "item")} likely to run out within 7 days, ${fmtUnits(watch)} more to watch`}
+            />
+            <table className="sheet sheet--stack sheet--risk">
+              <caption className="sr-only">Top {TOP_RISK} items by chance of running out within 7 days</caption>
+              <thead>
+                <tr>
+                  <th scope="col">SKU</th>
+                  <th scope="col" className="num">
+                    Chance in 7 days
+                  </th>
+                  <th scope="col" className="num">
+                    On hand
+                  </th>
+                  <th scope="col" className="num">
+                    Cover, days
+                  </th>
+                  <th scope="col" className="num">
+                    Order qty
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {scored.slice(0, TOP_RISK).map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      <Link className="plain" to={`/products/${encodeURIComponent(r.id)}${search}`}>
+                        <ItemCell sku={r.id} sub={r.sub} />
+                      </Link>
+                    </td>
+                    <td className="num" data-label="Chance in 7 days">
+                      <RiskPct prob={r.riskProb} />
+                    </td>
+                    <td className="num" data-label="On hand">
+                      {fmtUnits(r.onHand)}
+                    </td>
+                    <td className="num" data-label="Cover, days">
+                      {daysShort(r.daysLeft)}
+                    </td>
+                    <td className="num qty" data-label="Order qty">
+                      {fmtUnits(r.order)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <Note>
+              Likely: 50% chance or more of running out within 7 days. Watch: 25–50%. {RISK_FOOTNOTE}
+            </Note>
+          </>
+        )}
+      </Section>
 
       <div className="split">
       <Section label="Store sales">

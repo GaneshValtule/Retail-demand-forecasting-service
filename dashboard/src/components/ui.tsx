@@ -116,6 +116,29 @@ export function ItemCell({ sku, sub, risk }: { sku: string; sub: string; risk?: 
   );
 }
 
+/** Footnote shown once per page where the stockout chance first appears. */
+export const RISK_FOOTNOTE =
+  "Chance of running out comes from a model trained on simulated stock levels (3-day delivery, weekly ordering).";
+
+/**
+ * Stockout chance as a right-aligned figure: brick red at 50%+ (with the word "likely"),
+ * amber from 25%, plain below. Falls back to the simple stock check when the model hasn't scored the item.
+ */
+export function RiskPct({ prob, flag }: { prob: number | null; flag?: boolean | null }) {
+  if (prob == null) {
+    if (flag) return <span className="pct pct--red">at risk</span>;
+    return <span className="pct pct--none">—</span>;
+  }
+  const p = Math.round(prob * 100);
+  const tone = prob >= 0.5 ? "red" : prob >= 0.25 ? "amber" : "plain";
+  return (
+    <span className={`pct pct--${tone}`}>
+      {prob >= 0.5 && <span className="pct__word">likely </span>}
+      {p}%
+    </span>
+  );
+}
+
 /** Status as a word; coloured only when it asks for action. */
 export function StatusWord({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <span className={`word word--${tone}`}>{children}</span>;

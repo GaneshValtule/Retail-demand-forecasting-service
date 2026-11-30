@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { useStoreData } from "../components/Layout";
 import { SalesChart, toSalesPoint } from "../components/SalesChart";
-import { Big, Empty, ErrorBox, Lead, Loading, Note, PageHead, Section } from "../components/ui";
+import { Big, Empty, ErrorBox, Lead, Loading, Note, PageHead, RISK_FOOTNOTE, Section } from "../components/ui";
 import { fmtUnits } from "../format";
 import { useApi, useDocumentTitle } from "../hooks";
 import { coverText, daysOfStock, productLabel, riskNote, riskOf, segmentName, type Tone } from "../plain";
@@ -100,6 +100,32 @@ export default function ProductDetail() {
         <Note>Last 90 days and next 28. The shaded range shows where 8 in 10 days fell in testing.</Note>
       </Section>
 
+      <div className="split__side">
+      <Section label="Running out">
+        {rec?.stockout_prob != null ? (
+          <>
+            <p className="big-caption">Chance of running out in the next 7 days</p>
+            <Big value={<span className={rec.stockout_prob >= 0.5 ? "word--red" : rec.stockout_prob >= 0.25 ? "word--amber" : undefined}>{`${Math.round(rec.stockout_prob * 100)}%`}</span>} />
+            <p>
+              {rec.stockout_prob >= 0.5
+                ? "Likely to run out before stock is replenished unless an order goes in."
+                : rec.stockout_prob >= 0.25
+                  ? "Could run out; worth a look before the order goes in."
+                  : "Unlikely to run out in the next week."}
+            </p>
+          </>
+        ) : (
+          <p>No stockout chance for this item yet.</p>
+        )}
+        {rec && (
+          <p className="compare">
+            Simple stock check:{" "}
+            {rec.stockout_flag ? <span className="word--red">at risk</span> : "OK"}
+          </p>
+        )}
+        {rec?.stockout_prob != null && <Note>{RISK_FOOTNOTE}</Note>}
+      </Section>
+
       <Section label="Order today">
         {order == null ? (
           <p>No order suggestion yet.</p>
@@ -129,6 +155,7 @@ export default function ProductDetail() {
         )}
       </Section>
 
+      </div>
       </div>
 
       <Section label="Details">

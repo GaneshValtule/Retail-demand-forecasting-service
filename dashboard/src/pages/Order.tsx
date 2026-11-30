@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useStoreData } from "../components/Layout";
 import { Sparkline } from "../components/Sparkline";
 import { SortTh } from "../components/table";
-import { Empty, ErrorBox, ItemCell, Lead, Loading, Note, PageHead } from "../components/ui";
+import { Empty, ErrorBox, ItemCell, Lead, Loading, Note, PageHead, RISK_FOOTNOTE, RiskPct } from "../components/ui";
 import { downloadCsv, toCsv, type CsvColumn } from "../csv";
 import { addDays, fmtDay, fmtUnits } from "../format";
 import { useDocumentTitle, useSort } from "../hooks";
@@ -17,7 +17,8 @@ const csvColumns = (busyDays: number): CsvColumn<ProductRow>[] => [
   { header: "On order", value: (r) => (r.onOrder == null ? "" : Math.round(r.onOrder)) },
   { header: `Busy ${busyDays}-day sales`, value: (r) => (r.busyDemand == null ? "" : Math.round(r.busyDemand)) },
   { header: "Days of cover", value: (r) => (r.daysLeft == null || r.daysLeft >= NO_SALES_DAYS ? "" : Math.round(r.daysLeft)) },
-  { header: "Risk", value: (r) => r.risk.label },
+  { header: "Stockout risk %", value: (r) => (r.riskProb == null ? "" : Math.round(r.riskProb * 100)) },
+  { header: "Simple stock check", value: (r) => (r.ruleFlag == null ? "" : r.ruleFlag ? "at risk" : "ok") },
   { header: "Order qty", value: (r) => (r.order == null ? "" : Math.round(r.order)) },
 ];
 
@@ -46,7 +47,7 @@ export default function Order() {
         (!needle || r.id.toLowerCase().includes(needle) || r.sub.toLowerCase().includes(needle)),
     );
   }, [recRows, onlyToOrder, cat, q]);
-  const { sorted, key, dir, toggle } = useSort<ProductRow, keyof ProductRow>(filtered, "riskLevel", "desc", byOrderDesc);
+  const { sorted, key, dir, toggle } = useSort<ProductRow, keyof ProductRow>(filtered, "riskScore", "desc", byOrderDesc);
 
   if (recs.loading && !recs.data) return <Loading />;
   if (recs.error) return <ErrorBox error={recs.error} onRetry={recs.reload} />;
@@ -159,8 +160,8 @@ export default function Order() {
                 <th scope="col" className="col-trend">
                   Last 8 wks
                 </th>
-                {th("On hand", "onHand", true)}
-                {th("On order", "onOrder", true)}
+                {th("Stockout risk", "riskScore", true)}
+                {th("On hand + order", "onHand", true)}
                 {th("Cover, days", "daysLeft", true)}
                 {th("Order qty", "order", true)}
               </tr>
@@ -170,17 +171,18 @@ export default function Order() {
                 <tr key={r.id} className={r.riskLevel >= 3 ? "row--short" : r.riskLevel === 2 ? "row--watch" : undefined}>
                   <td>
                     <Link className="plain" to={`/products/${encodeURIComponent(r.id)}${search}`}>
-                      <ItemCell sku={r.id} sub={r.sub} risk={r.risk} />
+                      <ItemCell sku={r.id} sub={r.sub} />
                     </Link>
                   </td>
                   <td className="col-trend" data-label="Last 8 wks">
                     <Sparkline values={r.trend} />
                   </td>
-                  <td className="num" data-label="On hand">
-                    {fmtUnits(r.onHand)}
+                  <td className="num" data-label="Stockout risk">
+                    <RiskPct prob={r.riskProb} flag={r.ruleFlag} />
                   </td>
-                  <td className="num" data-label="On order">
-                    {fmtUnits(r.onOrder)}
+                  <td className="num" data-label="On hand + order">
+                    {fmtUnits(r.onHand)}
+                    <span className="plus"> + {fmtUnits(r.onOrder)}</span>
                   </td>
                   <td className="num" data-label="Cover, days">
                     {daysShort(r.daysLeft)}
@@ -212,7 +214,9 @@ export default function Order() {
       <Note>
         Order qty covers a busy {busyDays} days ({lead}-day delivery plus {review} days to the next order), less stock on
         hand and on order. "Busy" is the high end of the forecast range. Cover is on hand divided by expected daily sales.
-        {recRows.every((r) => r.risk.source !== "model") && " Short-stock flags come from a simple stock check for now."}
+        {recRows.some((r) => r.riskProb != null)
+          ? ` Stockout risk is the chance of running out within 7 days; "likely" means 50% or more. ${RISK_FOOTNOTE}`
+          : " Stockout risk shows the simple stock check until the model has scored items."}
       </Note>
       <p className="signoff print-only">Checked by ____________________ Date ____________</p>
     </div>

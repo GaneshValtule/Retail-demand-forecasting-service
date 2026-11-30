@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useStoreData } from "../components/Layout";
 import { Sparkline } from "../components/Sparkline";
 import { SortTh } from "../components/table";
-import { Empty, ErrorBox, ItemCell, Lead, Loading, Note, PageHead } from "../components/ui";
+import { Empty, ErrorBox, ItemCell, Lead, Loading, Note, PageHead, RISK_FOOTNOTE, RiskPct } from "../components/ui";
 import { fmtUnits } from "../format";
 import { useDocumentTitle, useQueryParam, useSort } from "../hooks";
 import { daysShort, NO_SALES_DAYS, plural, type ProductRow, type Tone } from "../plain";
@@ -37,7 +37,7 @@ export default function Products() {
         (risk !== "1" || r.riskLevel >= 3),
     );
   }, [rows, q, cat, seg, risk]);
-  const { sorted, key, dir, toggle } = useSort<ProductRow, keyof ProductRow>(filtered, "riskLevel", "desc", byCoverAsc);
+  const { sorted, key, dir, toggle } = useSort<ProductRow, keyof ProductRow>(filtered, "riskScore", "desc", byCoverAsc);
 
   if (items.loading && !items.data) return <Loading />;
   if (items.error) return <ErrorBox error={items.error} onRetry={items.reload} />;
@@ -59,7 +59,13 @@ export default function Products() {
         (lowCover > 0 ? `${fmtUnits(lowCover)} under a week of cover.` : "All have at least a week of cover."),
     },
   ];
-  if (short > 0) lines.push({ text: `${fmtUnits(short)} likely to run short before the next delivery.`, tone: "red" });
+  const scoredN = rows.filter((r) => r.riskProb != null).length;
+  if (scoredN > 0) {
+    const likely = rows.filter((r) => (r.riskProb ?? 0) >= 0.5).length;
+    if (likely > 0) lines.push({ text: `${fmtUnits(likely)} likely to run out within 7 days.`, tone: "red" });
+  } else if (short > 0) {
+    lines.push({ text: `${fmtUnits(short)} likely to run short before the next delivery.`, tone: "red" });
+  }
 
   const th = (label: string, k: keyof ProductRow, numeric = false) => (
     <SortTh label={label} sortKey={k} activeKey={key} dir={dir} onSort={toggle} numeric={numeric} />
@@ -94,7 +100,7 @@ export default function Products() {
           <summary>More filters</summary>
           <label className="toggle">
             <input type="checkbox" checked={risk === "1"} onChange={(e) => setRisk(e.target.checked ? "1" : "")} />
-            Likely short only
+            Likely to run out only
           </label>
           {segments.length > 0 && (
             <label className="field">
@@ -124,6 +130,7 @@ export default function Products() {
                 <th scope="col" className="col-trend">
                   Last 8 wks
                 </th>
+                {th("Stockout risk", "riskScore", true)}
                 {th("Next 4 wks", "expected28", true)}
                 {th("On hand", "onHand", true)}
                 {th("Cover, days", "daysLeft", true)}
@@ -134,11 +141,14 @@ export default function Products() {
                 <tr key={r.id} className={r.riskLevel >= 3 ? "row--short" : r.riskLevel === 2 ? "row--watch" : undefined}>
                   <td>
                     <Link className="plain" to={`/products/${encodeURIComponent(r.id)}${search}`}>
-                      <ItemCell sku={r.id} sub={r.sub} risk={r.risk} />
+                      <ItemCell sku={r.id} sub={r.sub} />
                     </Link>
                   </td>
                   <td className="col-trend" data-label="Last 8 wks">
                     <Sparkline values={r.trend} />
+                  </td>
+                  <td className="num" data-label="Stockout risk">
+                    <RiskPct prob={r.riskProb} flag={r.ruleFlag} />
                   </td>
                   <td className="num" data-label="Next 4 wks">
                     {fmtUnits(r.expected28)}
@@ -164,8 +174,10 @@ export default function Products() {
         </p>
       )}
       <Note>
-        Last 8 wks is weekly units sold; it is highlighted when the last 4 weeks moved 25% or more against the 4
-        before. Next 4 wks is expected units over 28 days. Cover is on hand divided by expected daily sales.
+        Stockout risk is the chance of running out within 7 days; "likely" means 50% or more. Last 8 wks is weekly
+        units sold, highlighted when the last 4 weeks moved 25% or more against the 4 before. Next 4 wks is expected
+        units over 28 days. Cover is on hand divided by expected daily sales.
+        {rows.some((r) => r.riskProb != null) && ` ${RISK_FOOTNOTE}`}
       </Note>
     </div>
   );
