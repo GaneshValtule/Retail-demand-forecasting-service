@@ -192,7 +192,7 @@ function Board() {
             </span>
           ) : undefined
         }
-        caption="Less error, tested on past weeks"
+        caption="Less error, tested on the latest 4 weeks"
         onOpen={() => nav.open({ view: "accuracy" })}
       />
       <KpiTile

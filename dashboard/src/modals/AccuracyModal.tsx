@@ -62,7 +62,7 @@ export function AccuracyModal() {
           <Stat
             label="More accurate than the simple method"
             value={gain == null ? "—" : fmtPct(gain)}
-            note="less error, past weeks held back from training"
+            note="less error on the latest 4 weeks, held back from training"
           />
           <Stat label="Inside the likely range" value={fmtPct(cov.value)} note={`target ${fmtPct(RANGE_TARGET)}, ${cov.source ?? "no"} data`} />
           <Stat label="Live model" value={<span className="mono">{m.model_version ?? "—"}</span>} note={`trained ${fmtDateTime(m.trained_at)}`} />
@@ -91,6 +91,10 @@ export function AccuracyModal() {
               </Term>
               <Term name="WAPE">Units missed (over or under) as a share of units sold, per item per day.</Term>
               <Term name="Seasonal naive">The simple method: each day's forecast is the same weekday last week.</Term>
+              <p className="note">
+                These scores come from one test: the latest 4 weeks, re-run each time a new version is trained. The
+                project write-up reports the average over three separate 4-week tests, so its figure can differ.
+              </p>
             </>
           ) : (
             <p className="muted">No backtest yet.</p>
